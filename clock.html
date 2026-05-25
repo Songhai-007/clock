@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#0A0A0A">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>时钟</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#0A0A0A;font-family:'Inter','SF Pro Text','PingFang SC',sans-serif}
+body{display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 40%,#141414 0%,#0A0A0A 70%)}
+#app{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:100vh;min-height:400px;max-height:520px;padding:0 24px;user-select:none;-webkit-user-select:none}
+/* 主时间 */
+#time{color:#00FF88;font-family:'Orbitron','DS-Digital','Courier New',monospace;font-size:clamp(56px,12vw,96px);font-weight:700;letter-spacing:4px;line-height:1.1;margin-bottom:0.6em;transition:transform 0.1s ease-out;text-shadow:0 0 10px rgba(0,255,136,0.4),0 0 20px rgba(0,255,136,0.2),0 0 40px rgba(0,255,136,0.1)}
+#time.pulse{transform:scale(1.004)}
+.colon{display:inline-block;transition:opacity 0.1s;width:0.35em;text-align:center}
+.colon.hide{opacity:0}
+/* 日期行 */
+#date{color:#7A8A85;font-size:clamp(14px,3vw,18px);font-weight:400;letter-spacing:1px;margin-bottom:0.3em;font-family:'Inter','SF Pro Text','PingFang SC',sans-serif}
+#lunar{color:#7A8A85;font-size:clamp(12px,2.5vw,16px);font-weight:400;letter-spacing:0.5px;margin-bottom:0;opacity:0.8;font-family:'Inter','SF Pro Text','PingFang SC',sans-serif}
+.date-row{display:flex;flex-direction:column;align-items:center;margin-bottom:1.5em}
+/* 分隔线 */
+.divider{width:60%;height:1px;background:linear-gradient(90deg,transparent,#1E2E28 20%,#1E2E28 80%,transparent);margin:0.5em auto}
+/* 位置与气温 */
+#location{color:#A0B0A8;font-size:clamp(16px,3.5vw,20px);font-weight:500;margin-top:0.4em;font-family:'Inter','SF Pro Text','PingFang SC',sans-serif}
+/* 天气 */
+#weather{color:#00CC70;font-size:clamp(14px,3vw,18px);font-weight:400;margin-top:0.3em;font-family:'Inter','SF Pro Text','PingFang SC',sans-serif}
+/* 加载占位 */
+.placeholder{color:#3A4A42}
+/* 深色滚动条消除 */
+::-webkit-scrollbar{display:none}
+/* 亮色模式 */
+@media(prefers-color-scheme:light){
+  body{background:#F5F5F0;background:radial-gradient(ellipse at 50% 40%,#FAFAF5 0%,#F5F5F0 70%)}
+  #time{color:#00DD77;text-shadow:0 0 8px rgba(0,221,119,0.3),0 0 16px rgba(0,221,119,0.15),0 0 32px rgba(0,221,119,0.08)}
+  #date,#lunar{color:#6A7A75}
+  .divider{background:linear-gradient(90deg,transparent,#2A3A34 20%,#2A3A34 80%,transparent);opacity:0.4}
+  #location{color:#3A5A4A}
+  #weather{color:#2A8A5A}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="time">
+    <span id="h">--</span><span class="colon" id="c1">:</span><span id="m">--</span><span class="colon" id="c2">:</span><span id="s">--</span>
+  </div>
+  <div class="date-row">
+    <div id="date">加载中...</div>
+    <div id="lunar"></div>
+  </div>
+  <div class="divider"></div>
+  <div id="location">贵阳 · <span id="temp">--°C</span></div>
+  <div id="weather"><span id="weather-icon"></span><span id="weather-desc">--</span></div>
+</div>
+
+<script>
+// ─── 星期映射 ───
+const WEEKDAYS = ['星期日','星期一','星期二','星期三','星期四','星期五','星期六'];
+
+// ─── WMO 天气代码 → 中文描述映射 ───
+const WMO_CODES = {
+  0:  {icon:'☀️', desc:'晴天'},
+  1:  {icon:'🌤️', desc:'大部晴朗'},
+  2:  {icon:'⛅', desc:'多云'},
+  3:  {icon:'☁️', desc:'阴天'},
+  45: {icon:'🌫️', desc:'雾'},
+  48: {icon:'🌫️', desc:'雾凇'},
+  51: {icon:'🌦️', desc:'小毛毛雨'},
+  53: {icon:'🌦️', desc:'中毛毛雨'},
+  55: {icon:'🌧️', desc:'大毛毛雨'},
+  56: {icon:'🌧️', desc:'冻毛毛雨'},
+  57: {icon:'🌧️', desc:'冻大毛毛雨'},
+  61: {icon:'🌦️', desc:'小雨'},
+  63: {icon:'🌧️', desc:'中雨'},
+  65: {icon:'🌧️', desc:'大雨'},
+  66: {icon:'🌧️', desc:'冻雨'},
+  67: {icon:'🌧️', desc:'冻大雨'},
+  71: {icon:'🌨️', desc:'小雪'},
+  73: {icon:'🌨️', desc:'中雪'},
+  75: {icon:'❄️', desc:'大雪'},
+  77: {icon:'❄️', desc:'雪粒'},
+  80: {icon:'🌦️', desc:'小阵雨'},
+  81: {icon:'🌧️', desc:'中阵雨'},
+  82: {icon:'🌧️', desc:'大阵雨'},
+  85: {icon:'🌨️', desc:'小阵雪'},
+  86: {icon:'❄️', desc:'大阵雪'},
+  95: {icon:'⛈️', desc:'雷暴'},
+  96: {icon:'⛈️', desc:'雷暴伴小冰雹'},
+  99: {icon:'⛈️', desc:'雷暴伴大冰雹'}
+};
+
+// ─── 农历计算（简化查表法：2025-2027） ───
+// 数据来源：农历月天数（大月30天，小月29天），闰月标记
+// 格式：[year, leapMonth, leapDays, monthDays...]
+const LUNAR_INFO = [
+  [2025,6,29, 29,30,30,29,30,29,30,30,29,30,29,30],  // 2025 闰六月
+  [2026,2,29, 29,29,30,29,30,29,30,30,29,30,29,30],  // 2026 闰二月
+  [2027,5,29, 29,30,29,30,29,30,30,29,30,29,30,29]   // 2027 闰五月
+];
+const LUNAR_MONTHS = ['正','二','三','四','五','六','七','八','九','十','冬','腊'];
+const LUNAR_DAYS = ['初一','初二','初三','初四','初五','初六','初七','初八','初九','初十','十一','十二','十三','十四','十五','十六','十七','十八','十九','二十','廿一','廿二','廿三','廿四','廿五','廿六','廿七','廿八','廿九','三十'];
+
+function solarToLunar(year, month, day) {
+  // 查表法：基于已知农历新年日期偏移
+  // 2025年春节：2025-01-29
+  // 2026年春节：2026-02-17
+  // 2027年春节：2027-02-06
+  const SPRING_FESTIVALS = {
+    2025: {m:1, d:29},
+    2026: {m:2, d:17},
+    2027: {m:2, d:6}
+  };
+  const sf = SPRING_FESTIVALS[year];
+  if (!sf) return '';
+
+  // 计算从春节到目标日期的天数
+  const springFestival = new Date(year, sf.m - 1, sf.d);
+  const target = new Date(year, month - 1, day);
+  
+  let offset = Math.round((target - springFestival) / 86400000);
+  
+  // 如果在春节前，使用上一年农历
+  if (offset < 0) {
+    const prevYear = year - 1;
+    const prevSf = SPRING_FESTIVALS[prevYear];
+    if (!prevSf) return '';
+    const prevSpringFestival = new Date(prevYear, prevSf.m - 1, prevSf.d);
+    offset = Math.round((target - prevSpringFestival) / 86400000);
+    return calcLunarFromOffset(prevYear, offset);
+  }
+  
+  return calcLunarFromOffset(year, offset);
+}
+
+function calcLunarFromOffset(year, offset) {
+  const info = LUNAR_INFO.find(y => y[0] === year);
+  if (!info) return '';
+  
+  const leapMonth = info[1];
+  const leapDays = info[2];
+  const monthDays = info.slice(3); // 12 months
+  
+  let daysPassed = 0;
+  let lunarMonth = 0;
+  let lunarDay = 0;
+  let leaped = false;
+  
+  for (let m = 0; m < 12; m++) {
+    const md = monthDays[m];
+    if (daysPassed + md > offset) {
+      lunarMonth = m;
+      lunarDay = offset - daysPassed;
+      break;
+    }
+    daysPassed += md;
+    
+    // 如果有闰月且在闰月位置
+    if (leapMonth > 0 && m + 1 === leapMonth && !leaped) {
+      if (daysPassed + leapDays > offset) {
+        lunarMonth = m;
+        lunarDay = offset - daysPassed;
+        leaped = true;
+        break;
+      }
+      daysPassed += leapDays;
+      leaped = true;
+    }
+    
+    if (m === 11 && daysPassed <= offset) {
+      // 超出范围
+      return '';
+    }
+  }
+  
+  const monthStr = LUNAR_MONTHS[lunarMonth] || '';
+  const dayStr = LUNAR_DAYS[lunarDay] || '';
+  if (!monthStr || !dayStr) return '';
+  
+  return monthStr + '月' + dayStr;
+}
+
+// ─── DOM 引用 ───
+const hEl = document.getElementById('h');
+const mEl = document.getElementById('m');
+const sEl = document.getElementById('s');
+const c1El = document.getElementById('c1');
+const c2El = document.getElementById('c2');
+const dateEl = document.getElementById('date');
+const lunarEl = document.getElementById('lunar');
+const locationEl = document.getElementById('location');
+const tempEl = document.getElementById('temp');
+const weatherDescEl = document.getElementById('weather-desc');
+const weatherIconEl = document.getElementById('weather-icon');
+const timeEl = document.getElementById('time');
+
+let colonVisible = true;
+let lastSecond = -1;
+let lastDateStr = '';
+let lastLunarStr = '';
+let weatherData = null;
+
+// ─── 格式化时间 ───
+function formatTime(n) {
+  return {
+    h: String(n.getHours()).padStart(2, '0'),
+    m: String(n.getMinutes()).padStart(2, '0'),
+    s: String(n.getSeconds()).padStart(2, '0')
+  };
+}
+
+// ─── 日期格式化 ───
+function formatDate(n) {
+  const y = n.getFullYear();
+  const mo = String(n.getMonth() + 1).padStart(2, '0');
+  const d = String(n.getDate()).padStart(2, '0');
+  const w = WEEKDAYS[n.getDay()];
+  return `${y}/${mo}/${d}  ${w}`;
+}
+
+// ─── 更新时间和日期 ───
+function updateTime() {
+  const now = new Date();
+  const {h, m, s} = formatTime(now);
+  
+  // 更新时分（始终更新避免跨小时/分钟未变）
+  hEl.textContent = h;
+  mEl.textContent = m;
+  
+  // 秒数变化时更新 + 脉冲效果
+  if (s !== String(lastSecond).padStart(2, '0')) {
+    sEl.textContent = s;
+    lastSecond = parseInt(s, 10);
+    
+    // 脉冲动画
+    timeEl.classList.add('pulse');
+    setTimeout(() => timeEl.classList.remove('pulse'), 100);
+  }
+  
+  // 日期更新（只在跨天或首次）
+  const dateStr = formatDate(now);
+  if (dateStr !== lastDateStr) {
+    dateEl.textContent = dateStr;
+    lastDateStr = dateStr;
+    
+    // 更新农历
+    const lunarStr = solarToLunar(now.getFullYear(), now.getMonth() + 1, now.getDate());
+    if (lunarStr) {
+      lunarEl.textContent = '农历' + lunarStr;
+      lastLunarStr = lunarStr;
+    }
+  }
+}
+
+// ─── 冒号闪烁 ───
+function toggleColon() {
+  colonVisible = !colonVisible;
+  c1El.classList.toggle('hide', !colonVisible);
+  c2El.classList.toggle('hide', !colonVisible);
+}
+
+// ─── 天气获取 (Open-Meteo) ───
+async function fetchWeather(lat, lon) {
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true&timezone=auto`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Weather API error: ' + res.status);
+    const data = await res.json();
+    
+    if (data.current_weather) {
+      const cw = data.current_weather;
+      const temp = Math.round(cw.temperature);
+      const code = cw.weathercode;
+      const wmo = WMO_CODES[code] || {icon:'❓', desc:'未知'};
+      
+      // 可选体感温度（Open-Meteo current_weather 不直接提供体感温度）
+      // 使用 temperature 作为回退
+      let apparentTemp = temp;
+      if (data.hourly && data.hourly.apparent_temperature) {
+        const currentHour = new Date().getHours();
+        apparentTemp = Math.round(data.hourly.apparent_temperature[currentHour]);
+      }
+      
+      weatherIconEl.textContent = wmo.icon + ' ';
+      weatherDescEl.textContent = `${wmo.desc}  体感 ${apparentTemp}°C`;
+      tempEl.textContent = temp + '°C';
+      weatherData = cw;
+    }
+  } catch(e) {
+    console.warn('Weather fetch failed:', e);
+    // 静默失败，保留上次数据
+  }
+}
+
+// ─── 地理位置获取 ───
+function getLocation() {
+  // 回退：默认贵阳坐标
+  const DEFAULT_LAT = 26.6470;
+  const DEFAULT_LON = 106.6302;
+  const DEFAULT_CITY = '贵阳';
+  
+  // 先尝试获取位置
+  if ('geolocation' in navigator) {
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lon = pos.coords.longitude;
+        
+        // 反向地理编码获取城市名（免费 Nominatim）
+        try {
+          const geoRes = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json&zoom=10&accept-language=zh`);
+          if (geoRes.ok) {
+            const geoData = await geoRes.json();
+            const city = geoData.address?.city || geoData.address?.town || geoData.address?.county || DEFAULT_CITY;
+            locationEl.innerHTML = `${city} · <span id="temp">${tempEl.textContent}</span>`;
+          }
+        } catch(e) {
+          // 使用坐标显示大概位置
+          console.warn('Geocode failed, using coordinates');
+        }
+        
+        // 获取天气
+        fetchWeather(lat, lon);
+      },
+      () => {
+        // 定位失败，使用默认
+        console.warn('Geolocation failed, using default (Guiyang)');
+        fetchWeather(DEFAULT_LAT, DEFAULT_LON);
+      },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 }
+    );
+  } else {
+    // 不支持定位
+    fetchWeather(DEFAULT_LAT, DEFAULT_LON);
+  }
+}
+
+// ─── 精准定时器（减少漂移） ───
+function startClock() {
+  // 立即更新一次
+  updateTime();
+  
+  // 计算到下一个整秒的毫秒数
+  const now = Date.now();
+  const msToNextSecond = 1000 - (now % 1000);
+  
+  // 启动定时器
+  setTimeout(() => {
+    updateTime();
+    setInterval(updateTime, 1000);
+  }, msToNextSecond);
+  
+  // 冒号闪烁（500ms 间隔，独立运行）
+  setInterval(toggleColon, 500);
+}
+
+// ─── 初始化 ───
+startClock();
+getLocation();
+
+// 每15分钟刷新天气
+setInterval(() => {
+  if ('geolocation' in navigator) {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => fetchWeather(pos.coords.latitude, pos.coords.longitude),
+      () => fetchWeather(26.6470, 106.6302),
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 }
+    );
+  } else {
+    fetchWeather(26.6470, 106.6302);
+  }
+}, 15 * 60 * 1000);
+</script>
+</body>
+</html>
